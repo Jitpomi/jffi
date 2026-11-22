@@ -1,5 +1,11 @@
 # `jffi` Changelog
 
+## v0.4.28 — Idempotent Swift concurrency bindings
+
+- Preserve the callback vtable modifier already emitted by UniFFI 0.31.2 instead of adding it twice during build or bundle.
+- Repair duplicate modifiers from earlier JFFI runs while leaving unrelated Swift declarations unchanged.
+- Test older and current generator output, repeated patching, and Windows line endings.
+
 ## v0.4.27 — Reuse existing Android JNI initialization
 
 - Detect an existing Android JNI initializer in reachable Rust modules before generating a bridge. Normal Android build, run and dev commands no longer add a duplicate initializer to projects that provide one.

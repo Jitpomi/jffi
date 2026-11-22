@@ -2277,12 +2277,7 @@ fn patch_swift_file(path: &Path) -> Result<()> {
     let content = fs::read_to_string(path)
         .with_context(|| format!("Failed to read Swift file: {}", path.display()))?;
 
-    // Pattern: static let vtablePtr: UnsafePointer<...> = {
-    // Replace with: nonisolated(unsafe) static let vtablePtr: UnsafePointer<...> = {
-    let patched = content.replace(
-        "static let vtablePtr: UnsafePointer<",
-        "nonisolated(unsafe) static let vtablePtr: UnsafePointer<",
-    );
+    let patched = patch_swift_vtable_modifiers(&content);
 
     // Only write if changes were made
     if patched != content {
@@ -2297,6 +2292,31 @@ fn patch_swift_file(path: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn patch_swift_vtable_modifiers(content: &str) -> String {
+    const DECLARATION: &str = "static let vtablePtr: UnsafePointer<";
+    const MODIFIER: &str = "nonisolated(unsafe)";
+    content
+        .split_inclusive('\n')
+        .map(|line| {
+            let Some(index) = line.find(DECLARATION) else {
+                return line.to_owned();
+            };
+            // UniFFI 0.31.2 already emits the modifier. Also repair duplicates
+            // left by older JFFI builds without touching other declarations.
+            let mut start = index;
+            loop {
+                let prefix = line[..start].trim_end();
+                if let Some(before) = prefix.strip_suffix(MODIFIER) {
+                    start = before.len();
+                } else {
+                    break;
+                }
+            }
+            format!("{}{} {}", &line[..start], MODIFIER, &line[index..])
+        })
+        .collect()
 }
 
 fn resolve_version_code(
@@ -3530,6 +3550,23 @@ fn windows_architectures(targets: &[String]) -> Result<Vec<(&'static str, &'stat
 
 #[cfg(test)]
 mod config_sync_tests {
+
+    #[test]
+    fn swift_vtable_modifiers_support_old_and_current_uniffi_idempotently() {
+        let declaration =
+            "    nonisolated(unsafe) static let vtablePtr: UnsafePointer<Test> = {\r\n";
+        for source in [
+            "    static let vtablePtr: UnsafePointer<Test> = {\r\n",
+            declaration,
+            "    nonisolated(unsafe) nonisolated(unsafe) static let vtablePtr: UnsafePointer<Test> = {\r\n",
+        ] {
+            let patched = super::patch_swift_vtable_modifiers(source);
+            assert_eq!(patched, declaration);
+            assert_eq!(super::patch_swift_vtable_modifiers(&patched), declaration);
+        }
+        let unrelated = "nonisolated(unsafe) static let other = 1\nlet vtablePtr = 2";
+        assert_eq!(super::patch_swift_vtable_modifiers(unrelated), unrelated);
+    }
 
     #[test]
     fn android_dependency_detection_requires_successful_nonempty_tree() {
