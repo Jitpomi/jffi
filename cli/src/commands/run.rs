@@ -4,11 +4,42 @@ use std::process::Command;
 
 use crate::platform::Platform;
 
+// A project can wrap the build to record its inputs and outputs before launching.
+// Use an argument vector and keep ordinary builds unchanged to avoid recursion.
+fn project_run_build(
+    manifest: &std::path::Path,
+    platform: &str,
+    release: bool,
+) -> Result<Option<Command>> {
+    if !manifest.exists() {
+        return Ok(None);
+    }
+    let doc: toml::Value = toml::from_str(&std::fs::read_to_string(manifest)?)?;
+    let Some(spec) = ["workspace", "metadata", "jffi", "run-build", platform]
+        .iter()
+        .try_fold(&doc, |v, k| v.get(*k))
+    else {
+        return Ok(None);
+    };
+    let args: Vec<String> = spec
+        .clone()
+        .try_into()
+        .context("Expected run-build argument list")?;
+    let (program, args) = args.split_first().context("Empty run-build command")?;
+    let mut cmd = Command::new(program);
+    cmd.args(args).arg(platform);
+    if release {
+        cmd.arg("--release");
+    }
+    Ok(Some(cmd))
+}
+
 pub fn run_project(
     platform_str: &str,
     selector: Option<&str>,
     release: bool,
     device_id: Option<&str>,
+    ad_hoc: bool,
 ) -> Result<()> {
     let device = selector == Some("physical");
     let named = selector.filter(|_| !device);
@@ -18,6 +49,9 @@ pub fn run_project(
     let platform = Platform::from_str(platform_str)
         .ok_or_else(|| anyhow::anyhow!("Unknown platform: {}", platform_str))?;
 
+    if ad_hoc && (platform != Platform::Macos || release) {
+        anyhow::bail!("--ad-hoc requires a macOS debug run");
+    }
     if !platform.is_host_supported() {
         anyhow::bail!("{} cannot be run on this host", platform.as_str());
     }
@@ -67,14 +101,24 @@ pub fn run_project(
     }
     crate::commands::build::sync_configs_to_platforms(&config, &[platform.as_str()])?;
 
-    // Build first
-    crate::commands::build::build_project(
-        Some(platform_str.to_string()),
-        false,
+    if let Some(mut build) = project_run_build(
+        std::path::Path::new("Cargo.toml"),
+        platform.as_str(),
         release,
-        device && platform == Platform::Ios,
-        false,
-    )?;
+    )? {
+        let status = build.status().context("Starting project run build")?;
+        if !status.success() {
+            anyhow::bail!("Project run build failed ({status})");
+        }
+    } else {
+        crate::commands::build::build_project(
+            Some(platform_str.to_string()),
+            false,
+            release,
+            device && platform == Platform::Ios,
+            false,
+        )?;
+    }
 
     println!();
     println!(
@@ -87,7 +131,7 @@ pub fn run_project(
     match platform {
         Platform::Ios if device => run_ios_device(release, device_id),
         Platform::Ios => run_ios(release, device_id),
-        Platform::Macos => run_macos(release),
+        Platform::Macos => run_macos(release, ad_hoc),
         Platform::Android => run_android(release, device, device_id, named),
         Platform::Windows => run_windows(release),
         Platform::Linux => run_linux(release),
@@ -216,6 +260,79 @@ fn run_ios(release: bool, device_id: Option<&str>) -> Result<()> {
     println!("{}", "  ✅ App launched in simulator!".green());
 
     Ok(())
+}
+
+fn launcher_component<'a>(package: &str, output: &'a str) -> Option<&'a str> {
+    output.lines().map(str::trim).find(|line| {
+        line.split_once('/').is_some_and(|(id, class)| {
+            id == package
+                && !class.is_empty()
+                && class
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$'))
+        })
+    })
+}
+
+fn valid_application_id(id: &str) -> bool {
+    id.contains('.')
+        && id.split('.').all(|part| {
+            part.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+}
+
+fn android_application_id(metadata: &str) -> Result<String> {
+    let value: serde_json::Value = serde_json::from_str(metadata)?;
+    let id = value["applicationId"]
+        .as_str()
+        .context("Missing APK applicationId")?;
+    anyhow::ensure!(valid_application_id(id), "Invalid APK applicationId");
+    Ok(id.to_owned())
+}
+
+fn checked_package(metadata: Option<&str>, inspected: Option<&str>) -> Result<String> {
+    let declared = metadata.and_then(|s| android_application_id(s).ok());
+    if let Some(actual) = inspected {
+        anyhow::ensure!(valid_application_id(actual), "Invalid APK package name");
+        if let Some(expected) = declared {
+            anyhow::ensure!(
+                actual == expected,
+                "APK and Gradle application IDs disagree. Clean and rebuild before installing."
+            );
+        }
+        return Ok(actual.to_owned());
+    }
+    declared.context("Cannot identify APK before installation. Install Android SDK build-tools or regenerate output-metadata.json.")
+}
+
+fn apk_package(apk: &std::path::Path) -> Result<String> {
+    let metadata = std::fs::read_to_string(apk.with_file_name("output-metadata.json")).ok();
+    let tool = if cfg!(windows) { "aapt2.exe" } else { "aapt2" };
+    let mut tools: Vec<_> = crate::platform::android_sdk_root()
+        .and_then(|sdk| std::fs::read_dir(sdk.join("build-tools")).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path().join(tool))
+        .filter(|path| path.is_file())
+        .collect();
+    tools.sort();
+    tools.reverse();
+    tools.push(tool.into());
+    for path in tools {
+        if let Ok(output) = Command::new(path)
+            .args(["dump", "packagename"])
+            .arg(apk)
+            .output()
+        {
+            if output.status.success() {
+                let id = String::from_utf8(output.stdout)?;
+                return checked_package(metadata.as_deref(), Some(id.trim()));
+            }
+        }
+    }
+    checked_package(metadata.as_deref(), None)
 }
 
 fn run_android(
@@ -421,7 +538,7 @@ fn run_android(
         cmd.arg("gradlew");
         cmd
     };
-    gradle_cmd.current_dir(android_dir);
+    gradle_cmd.current_dir(android_dir).env("JFFI_RUN", "1");
     crate::platform::configure_android_command(&mut gradle_cmd);
     if release {
         // Local release runs use the development key; distribution uses `bundle` profiles.
@@ -467,6 +584,8 @@ fn run_android(
         anyhow::bail!("APK not found at: {}", apk_path.display());
     }
 
+    let package_name = apk_package(&apk_path)?;
+
     // Install APK using adb
     let mut install_cmd = Command::new(&adb_cmd);
     if let Some(ref s) = serial {
@@ -493,34 +612,62 @@ fn run_android(
 
     println!("  {} Launching app...", "→".bright_blue());
 
-    // Get package name from build.gradle.kts
-    let build_gradle = std::fs::read_to_string("platforms/android/app/build.gradle.kts")
-        .context("Failed to read build.gradle.kts")?;
-
-    let package_name = build_gradle
-        .lines()
-        .find(|line| line.contains("applicationId"))
-        .and_then(|line| line.split('"').nth(1))
-        .context("Could not find applicationId in build.gradle.kts")?;
-
-    // Launch the app
-    let activity = format!("{}.MainActivity", package_name);
-    let mut launch_cmd = Command::new(&adb_cmd);
-    if let Some(ref s) = serial {
-        launch_cmd.args(["-s", s]);
+    // The installed variant may have an applicationIdSuffix. Resolve its
+    // launcher through Android rather than guessing a Kotlin class name.
+    let adb = || {
+        let mut cmd = Command::new(&adb_cmd);
+        if let Some(ref s) = serial {
+            cmd.args(["-s", s]);
+        }
+        cmd
+    };
+    let mut component = None;
+    for attempt in 0..10 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        let result = adb()
+            .args([
+                "shell",
+                "cmd",
+                "package",
+                "resolve-activity",
+                "--brief",
+                "-a",
+                "android.intent.action.MAIN",
+                "-c",
+                "android.intent.category.LAUNCHER",
+                "-p",
+                &package_name,
+            ])
+            .output()?;
+        if result.status.success() {
+            if let Some(name) =
+                launcher_component(&package_name, &String::from_utf8_lossy(&result.stdout))
+            {
+                component = Some(name.to_owned());
+                break;
+            }
+        }
     }
-    let launch_status = launch_cmd
+    let component = component.with_context(|| format!("No launcher found for {package_name}"))?;
+    let launch_status = adb()
         .args([
             "shell",
             "am",
             "start",
+            "-W",
             "-n",
-            &format!("{}/{}", package_name, activity),
+            &component.replace('$', "\\$"),
         ])
-        .status()
+        .output()
         .context("Failed to launch app")?;
-    if !launch_status.success() {
-        anyhow::bail!("Android activity launch failed");
+    let stdout = String::from_utf8_lossy(&launch_status.stdout);
+    if !launch_status.status.success() || !stdout.lines().any(|line| line.trim() == "Status: ok") {
+        anyhow::bail!(
+            "Android activity launch failed: {stdout} {}",
+            String::from_utf8_lossy(&launch_status.stderr)
+        );
     }
 
     println!();
@@ -530,31 +677,48 @@ fn run_android(
     Ok(())
 }
 
-fn run_macos(release: bool) -> Result<()> {
+fn macos_build_args(release: bool, ad_hoc: bool) -> Vec<&'static str> {
+    let mut args = vec![
+        "-configuration",
+        native_configuration(release),
+        "-derivedDataPath",
+        "target/jffi/xcode/macos",
+    ];
+    // Projects may opt into local signing for run without changing archives.
+    if release {
+        args.push("JFFI_RUN_VARIANT=Local");
+    }
+    if ad_hoc && !release {
+        args.extend(["CODE_SIGN_STYLE=Manual", "CODE_SIGN_IDENTITY=-"]);
+    }
+    args
+}
+
+fn run_macos(release: bool, ad_hoc: bool) -> Result<()> {
     use crate::platform::XcodeProject;
 
     println!("  {} Finding Xcode project...", "→".bright_blue());
     let project = XcodeProject::find(crate::platform::Platform::Macos)?;
-
     println!(
         "  {} Building and launching macOS app...",
         "→".bright_blue()
     );
-    project.build(
-        "",
-        &[
-            "CODE_SIGN_IDENTITY=-",
-            "-configuration",
-            native_configuration(release),
-            "-derivedDataPath",
-            "target/jffi/xcode/macos",
-        ],
-    )?; // No destination needed for macOS
+    project.build("", &macos_build_args(release, ad_hoc))?;
 
     println!("  {} Launching app...", "→".bright_blue());
     let app_path = apple_app_path("macos", &project.scheme, release);
 
-    checked_status(Command::new("open").arg(&app_path), "macOS app launch")?;
+    checked_status(
+        Command::new("xcrun")
+            .args(["swift", "-e", include_str!("relaunch.swift")])
+            .env(
+                "JFFI_RUN_APP",
+                app_path
+                    .canonicalize()
+                    .context("Missing built macOS application")?,
+            ),
+        "macOS app relaunch",
+    )?;
 
     println!();
     println!("{}", "  ✅ macOS app launched!".green());
@@ -937,6 +1101,79 @@ fn select_android_device(
 #[cfg(test)]
 mod parity_tests {
     use super::*;
+
+    #[test]
+    fn run_build_is_opt_in_and_preserves_profile() {
+        let dir = std::env::temp_dir().join(format!("jffi-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Cargo.toml");
+        std::fs::write(&path, "[workspace.metadata.jffi.run-build]\nandroid=['python3','check build.py','build']\nmacos=['python3','check build.py','build']").unwrap();
+        assert!(project_run_build(&path, "ios", false).unwrap().is_none());
+        for (platform, release) in [("macos", false), ("android", true)] {
+            let cmd = project_run_build(&path, platform, release)
+                .unwrap()
+                .unwrap();
+            let mut expected = vec!["check build.py", "build", platform];
+            if release {
+                expected.push("--release");
+            }
+            assert_eq!(cmd.get_args().collect::<Vec<_>>(), expected);
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn android_package_fallback_before_install() {
+        let metadata = r#"{"applicationId":"example.app"}"#;
+        for raw in [None, Some("broken"), Some("{}"), Some(metadata)] {
+            assert_eq!(
+                checked_package(raw, Some("example.app")).unwrap(),
+                "example.app"
+            );
+        }
+        assert_eq!(
+            checked_package(Some(metadata), None).unwrap(),
+            "example.app"
+        );
+        assert!(checked_package(None, None).is_err());
+        assert!(checked_package(Some(metadata), Some("example.dev")).is_err());
+        assert!(checked_package(None, Some("example..app")).is_err());
+        let alias = "example.app/.Outer$Launcher";
+        assert_eq!(launcher_component("example.app", alias), Some(alias));
+    }
+
+    #[test]
+    fn android_run_uses_the_built_variant() {
+        assert_eq!(
+            launcher_component(
+                "example.dev",
+                "priority=0\r\nexample.dev/example.MainActivity\r\n"
+            ),
+            Some("example.dev/example.MainActivity")
+        );
+        assert!(launcher_component("example.dev", "example/.MainActivity").is_none());
+        assert_eq!(
+            android_application_id(r#"{"applicationId":"example.app.dev"}"#).unwrap(),
+            "example.app.dev"
+        );
+        assert!(android_application_id("{}").is_err());
+        assert!(android_application_id(r#"{"applicationId":" "}"#).is_err());
+    }
+
+    #[test]
+    fn macos_signing_is_inherited_unless_explicitly_overridden_in_debug() {
+        for args in [
+            macos_build_args(false, false),
+            macos_build_args(true, false),
+            macos_build_args(true, true),
+        ] {
+            assert!(!args.iter().any(|arg| arg.starts_with("CODE_SIGN")));
+        }
+        assert!(macos_build_args(true, false).contains(&"JFFI_RUN_VARIANT=Local"));
+        assert!(!macos_build_args(false, false).contains(&"JFFI_RUN_VARIANT=Local"));
+        assert!(macos_build_args(false, true).contains(&"CODE_SIGN_IDENTITY=-"));
+    }
     #[test]
     fn android_avd_selection_uses_exact_name_and_rejects_unknown_names() {
         let avds = ["Pixel_9", "Pixel_Tablet"];

@@ -59,7 +59,11 @@ case "$tool" in
           printf 'List of devices attached\nselected-phone\tdevice\n'
         fi ;;
       -s)
-        if [ "${3:-}" = emu ]; then
+        if [ "${4:-}" = cmd ]; then
+          echo 'com.jitpomi.regression.devrelease/com.jitpomi.regression.MainActivity'
+        elif [ "${4:-}" = am ]; then
+          echo 'Status: ok'
+        elif [ "${3:-}" = emu ]; then
           if [ "$2" = emulator-5556 ]; then echo Pixel_Tablet; else echo Pixel_Phone; fi
         elif [ "${3:-}" = shell ] && [ "${4:-}" = getprop ]; then echo 1; fi ;;
       *) if [ "${3:-}" = shell ] && [ "${4:-}" = getprop ]; then echo 1; fi ;;
@@ -82,7 +86,9 @@ esac
 set -eu
 printf 'gradlew|%s|sdk=%s\n' "$*" "$ANDROID_HOME" >> "$JFFI_TEST_LOG"
 mkdir -p app/build/outputs/apk/release
+test "$JFFI_RUN" = 1
 echo APK > app/build/outputs/apk/release/app-release.apk
+echo '{"applicationId":"com.jitpomi.regression.devrelease"}' > app/build/outputs/apk/release/output-metadata.json
 "#,
     )
     .unwrap();
@@ -151,7 +157,7 @@ echo APK > app/build/outputs/apk/release/app-release.apk
     );
     assert!(commands.contains("adb|-s selected-phone install -r platforms/android/app/build/outputs/apk/release/app-release.apk"), "{commands}");
     assert!(
-        commands.contains("adb|-s selected-phone shell am start"),
+        commands.contains("adb|-s selected-phone shell am start -W -n com.jitpomi.regression.devrelease/com.jitpomi.regression.MainActivity"),
         "{commands}"
     );
     assert!(!commands.contains("assembleDebug"));

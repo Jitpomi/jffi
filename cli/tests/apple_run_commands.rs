@@ -64,6 +64,7 @@ case "$tool" in
       shift
     done ;;
   xcodebuild)
+    mkdir -p target/jffi/xcode/macos/Build/Products/Release/Regression.app
     if [ "${JFFI_TEST_BUILD_FAILURE:-0}" = 1 ]; then
       for arg in "$@"; do
         if [ "$arg" = build ]; then
@@ -79,6 +80,10 @@ case "$tool" in
       previous=$arg
     done ;;
   xcrun)
+    if [ "$1" = swift ]; then
+      test -d "$JFFI_RUN_APP"
+      echo "relaunch|$JFFI_RUN_APP" >> "$JFFI_TEST_LOG"
+    fi
     if [ "${2:-}" = list ]; then
       printf '%s\n' '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[{"name":"iPad","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPad-Pro","udid":"selected-pad","isAvailable":true,"state":"Booted"}]}}'
     fi ;;
@@ -253,7 +258,15 @@ esac
         "{commands}"
     );
     assert!(
-        commands.contains("open|target/jffi/xcode/macos/Build/Products/Release/Regression.app"),
+        commands.lines().any(|l| l.starts_with("relaunch|")
+            && l.ends_with("/target/jffi/xcode/macos/Build/Products/Release/Regression.app")),
+        "{commands}"
+    );
+    assert!(
+        commands.lines().any(|line| line.starts_with("xcodebuild|")
+            && line.contains("target/jffi/xcode/macos")
+            && line.contains("-configuration Release")
+            && line.contains("JFFI_RUN_VARIANT=Local")),
         "{commands}"
     );
     assert!(!commands.contains("simctl install booted"));

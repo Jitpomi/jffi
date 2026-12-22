@@ -102,6 +102,10 @@ enum Commands {
         #[arg(long)]
         device_id: Option<String>,
 
+        /// Override project signing with ad-hoc signing for local macOS debug runs
+        #[arg(long, conflicts_with = "release")]
+        ad_hoc: bool,
+
         /// Show verbose build output
         #[arg(short, long)]
         verbose: bool,
@@ -286,6 +290,7 @@ fn main() -> anyhow::Result<()> {
             platform,
             device,
             device_id,
+            ad_hoc,
             verbose,
             no_android_bridge,
             release,
@@ -301,6 +306,7 @@ fn main() -> anyhow::Result<()> {
                 device.as_deref(),
                 release,
                 device_id.as_deref(),
+                ad_hoc,
             )?;
         }
         Commands::Debug {
@@ -315,7 +321,13 @@ fn main() -> anyhow::Result<()> {
             if no_android_bridge {
                 std::env::set_var("JFFI_NO_ANDROID_BRIDGE", "1");
             }
-            commands::run::run_project(&platform, device.as_deref(), false, device_id.as_deref())?;
+            commands::run::run_project(
+                &platform,
+                device.as_deref(),
+                false,
+                device_id.as_deref(),
+                false,
+            )?;
         }
         Commands::Dev {
             platform,

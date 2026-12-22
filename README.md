@@ -271,7 +271,8 @@ uniffi::setup_scaffolding!();
 ```bash
 jffi run --platform ios              # Simulator
 jffi run --platform ios --device ipad                  # Available iPad simulator
-jffi run --platform ios --device iphone                # Available iPhone simulator
+jffi run --platform ios --device iphone                # Standard iPhone, created if needed
+jffi run --platform ios --device duo                   # Existing iPhone Duo simulator
 jffi run --platform ios --device "iPad Pro 11-inch (M4)" # Exact simulator name
 jffi run --platform ios --device --device-id <UDID>     # Physical device
 ```
@@ -281,10 +282,14 @@ jffi run --platform ios --device --device-id <UDID>     # Physical device
 jffi run --platform android          # Emulator (auto-starts)
 ```
 
+Android runs set `JFFI_RUN=1` for Gradle. A project can use this to isolate its debug install. JFFI checks the built application ID before installation, using SDK build-tools when available, then asks the device for the launcher activity. A mismatch between APK and Gradle metadata stops installation.
+
 **For macOS:**
 ```bash
 jffi run --platform macos
 ```
+
+Runs inherit Xcode signing settings. On macOS, Release runs pass `JFFI_RUN_VARIANT=Local` so projects can select a local bundle ID and entitlements. Archives receive no such override. For a local Debug project that supports ad-hoc signing, use `jffi run --platform macos --ad-hoc`. This override leaves entitlements intact and cannot be combined with `--release`.
 
 **For Linux:**
 ```bash

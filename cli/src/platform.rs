@@ -309,7 +309,24 @@ impl IOSSimulator {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        select_ios_simulator(&serde_json::from_slice(&output.stdout)?, requested)
+        let devices = serde_json::from_slice(&output.stdout)?;
+        if let Some(found) = select_ios_simulator(&devices, requested)? {
+            return Ok(found);
+        }
+        if !requested.is_some_and(|s| s.eq_ignore_ascii_case("iphone")) {
+            anyhow::bail!("No available iOS simulator matches the requested ID, family, or name; use `xcrun simctl list devices available` to see installed simulators");
+        }
+
+        let runtimes = simctl_output(&["list", "runtimes", "--json"])?;
+        let inventory = serde_json::from_slice(&runtimes)?;
+        let (name, model, runtime) = standard_iphone(&inventory).context(
+            "Install an iOS runtime supporting a standard iPhone in Xcode Settings > Components",
+        )?;
+        let created = simctl_output(&["create", name, model, runtime])?;
+        let id = std::str::from_utf8(&created)?.trim();
+        anyhow::ensure!(!id.is_empty(), "simctl create returned no simulator ID");
+        println!("  → Created {name} ({runtime})");
+        Ok((name.to_owned(), id.to_owned()))
     }
 
     pub fn boot(&self, uuid: &str) -> Result<()> {
@@ -390,10 +407,64 @@ impl IOSSimulator {
     }
 }
 
+fn simctl_output(args: &[&str]) -> Result<Vec<u8>> {
+    let out = Command::new("xcrun")
+        .arg("simctl")
+        .args(args)
+        .output()
+        .context("Failed to run simctl")?;
+    anyhow::ensure!(
+        out.status.success(),
+        "simctl {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(out.stdout)
+}
+
+fn is_standard_iphone(model: &str) -> bool {
+    model.starts_with("com.apple.CoreSimulator.SimDeviceType.iPhone-") && !model.contains("-Duo")
+}
+
+fn standard_iphone(inventory: &serde_json::Value) -> Option<(&str, &str, &str)> {
+    inventory["runtimes"]
+        .as_array()?
+        .iter()
+        .filter_map(|runtime| {
+            let id = runtime["identifier"].as_str()?;
+            if !id.starts_with("com.apple.CoreSimulator.SimRuntime.iOS-")
+                || runtime["isAvailable"] != true
+            {
+                return None;
+            }
+            let version = runtime["version"]
+                .as_str()?
+                .split('.')
+                .map(str::parse::<u32>)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            let models = runtime["supportedDeviceTypes"].as_array()?;
+            let model = models
+                .iter()
+                .filter_map(|device| {
+                    let model = device["identifier"].as_str()?;
+                    let name = device["name"].as_str()?;
+                    is_standard_iphone(model).then_some((name, model, id))
+                })
+                .max_by_key(|(name, _, _)| {
+                    name.strip_prefix("iPhone ")
+                        .and_then(|n| n.parse::<u32>().ok())
+                })?;
+            Some((version, model))
+        })
+        .max_by_key(|(version, _)| version.clone())
+        .map(|(_, model)| model)
+}
+
 fn select_ios_simulator(
     value: &serde_json::Value,
     requested: Option<&str>,
-) -> Result<(String, String)> {
+) -> Result<Option<(String, String)>> {
     let devices = value
         .get("devices")
         .and_then(|v| v.as_object())
@@ -413,25 +484,17 @@ fn select_ios_simulator(
             let Some(name) = device.get("name").and_then(|v| v.as_str()) else {
                 continue;
             };
-            if requested.is_some_and(|requested| {
-                let selector = requested.to_lowercase();
-                let name = name.to_lowercase();
-                requested != id
-                    && selector != name
-                    && !(selector == "ipad"
-                        && device
-                            .get("deviceTypeIdentifier")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .contains(".iPad"))
-                    && !(selector == "iphone"
-                        && device
-                            .get("deviceTypeIdentifier")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .contains(".iPhone"))
-            }) {
-                continue;
+            let model = device["deviceTypeIdentifier"].as_str().unwrap_or_default();
+            if let Some(selector) = requested {
+                let matches = match selector.to_ascii_lowercase().as_str() {
+                    "iphone" => is_standard_iphone(model),
+                    "duo" => model.ends_with(".iPhone-Duo"),
+                    "ipad" => model.contains(".iPad") || name.eq_ignore_ascii_case(selector),
+                    _ => selector == id || name.eq_ignore_ascii_case(selector),
+                };
+                if !matches {
+                    continue;
+                }
             }
             candidates.push((
                 device.get("state").and_then(|v| v.as_str()) != Some("Booted"),
@@ -441,7 +504,10 @@ fn select_ios_simulator(
         }
     }
     candidates.sort();
-    candidates.into_iter().next().map(|(_, name, id)| (name, id)).context("No available iOS simulator matches the requested ID, family, or name; use `xcrun simctl list devices available` to see installed simulators")
+    Ok(candidates
+        .into_iter()
+        .next()
+        .map(|(_, name, id)| (name, id)))
 }
 
 #[cfg(test)]
@@ -471,15 +537,23 @@ mod simulator_tests {
         }});
         for selector in ["ipad", "IPAD", "iPad Pro", "pad"] {
             assert_eq!(
-                select_ios_simulator(&devices, Some(selector)).unwrap().1,
+                select_ios_simulator(&devices, Some(selector))
+                    .unwrap()
+                    .unwrap()
+                    .1,
                 "pad"
             );
         }
         assert_eq!(
-            select_ios_simulator(&devices, Some("iphone")).unwrap().1,
+            select_ios_simulator(&devices, Some("iphone"))
+                .unwrap()
+                .unwrap()
+                .1,
             "phone"
         );
-        assert!(select_ios_simulator(&devices, Some("missing")).is_err());
+        assert!(select_ios_simulator(&devices, Some("missing"))
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -491,11 +565,65 @@ mod simulator_tests {
             "com.apple.CoreSimulator.SimRuntime.tvOS-27-0": [
                 {"name":"TV", "udid":"tv", "isAvailable":true, "state":"Booted"}]
         }});
-        assert_eq!(select_ios_simulator(&devices, None).unwrap().1, "pad");
         assert_eq!(
-            select_ios_simulator(&devices, Some("phone")).unwrap().1,
+            select_ios_simulator(&devices, None).unwrap().unwrap().1,
+            "pad"
+        );
+        assert_eq!(
+            select_ios_simulator(&devices, Some("phone"))
+                .unwrap()
+                .unwrap()
+                .1,
             "phone"
         );
-        assert!(select_ios_simulator(&devices, Some("tv")).is_err());
+        assert!(select_ios_simulator(&devices, Some("tv"))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn iphone_skips_booted_duo_even_when_renamed() {
+        let mut devices = serde_json::json!({"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-1":[
+            {"name":"iPhone","udid":"fold","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-Duo","isAvailable":true,"state":"Booted"}
+        ]}});
+        assert!(select_ios_simulator(&devices, Some("iphone"))
+            .unwrap()
+            .is_none());
+        for selector in ["duo", "fold"] {
+            assert_eq!(
+                select_ios_simulator(&devices, Some(selector))
+                    .unwrap()
+                    .unwrap()
+                    .1,
+                "fold"
+            );
+        }
+        devices["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-18-4"] = serde_json::json!([
+            {"name":"QA","udid":"regular","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-16","isAvailable":true,"state":"Shutdown"}
+        ]);
+        assert_eq!(
+            select_ios_simulator(&devices, Some("iPhone"))
+                .unwrap()
+                .unwrap()
+                .1,
+            "regular"
+        );
+    }
+
+    #[test]
+    fn creates_on_newest_compatible_available_runtime() {
+        let runtime = |version: &str, model: &str, available: bool| {
+            serde_json::json!({
+                "identifier": format!("com.apple.CoreSimulator.SimRuntime.iOS-{version}"),
+                "version":version,"isAvailable":available,"supportedDeviceTypes":[{
+                    "name":format!("iPhone {model}"),"identifier":format!("com.apple.CoreSimulator.SimDeviceType.iPhone-{model}")
+                }]
+            })
+        };
+        let inventory = serde_json::json!({"runtimes":[runtime("27","Duo",true),runtime("19","17",false),runtime("18.10","16",true),runtime("18.4","15",true)]});
+        assert_eq!(standard_iphone(&inventory).unwrap().0, "iPhone 16");
+        assert!(
+            standard_iphone(&serde_json::json!({"runtimes":[runtime("27","Duo",true)]})).is_none()
+        );
     }
 }
