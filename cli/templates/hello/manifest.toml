@@ -9,9 +9,9 @@ greeting = "Hello from JFFI"
 
 # Windows-specific variables (overrides defaults)
 [variables.windows]
-# Windows requires UniFFI 0.29.4 to match uniffi-bindgen-cs v0.10.0+v0.29.4
-# Other platforms use default (0.31.1 from templating.rs)
-uniffi_version = "0.29.4"
+# Windows requires UniFFI 0.32.2 to match uniffi-bindgen-cs v0.12.1+v0.32.2
+# Other platforms use default (0.33.0 from templating.rs)
+uniffi_version = "0.32.2"
 
 [platforms]
 supported = ["ios", "macos", "android", "windows", "linux", "web"]

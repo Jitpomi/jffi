@@ -20,7 +20,7 @@ assert.equal(api.buildGeneratedValue(),91);
 assert.deepEqual(api.namedMacroRoundTrip({label:"parameterized macro"}),{label:"parameterized macro"});
 const renamedRecord=api.publicRecord??api.rustRecord;assert.deepEqual(renamedRecord({label:"renamed"}),{label:"renamed"});
 const RenamedObject=api.PublicObject??api.RustNamed;const renamedObject=new RenamedObject(17);assert.equal((renamedObject.readValue??renamedObject.actualValue).call(renamedObject),17);renamedObject.free();
-const factory=await api.AsyncFactory.new(19);
+const factory=await api.AsyncFactory.create(19);
 assert.equal(factory.value(),19);factory.free();
 const alternate=api.FactoryOnly.create(31);assert.equal(alternate.value(),31);alternate.free();
 const core=new api.Core();
@@ -39,6 +39,6 @@ const time=api.roundTripTime({timestamp:1600000000123456000n,duration:123456000n
 core.free();
 const types=await readFile(resolve(pkg,'simple_ffi_web.d.ts'),'utf8');
 if (process.env.JFFI_COMPAT_UNIFFI_VERSION?.startsWith("0.31.")) {assert.equal(typeof api.PublicObject,"function");assert.equal(api.RustNamed,undefined);assert.equal(typeof api.publicRecord,"function");assert.match(types,/export type PublicRecord/);}
-assert.match(types,/static new\(value: number\): Promise<AsyncFactory>/);
+assert.match(types,/static create\(value: number\): Promise<AsyncFactory>/);
 assert.match(types,/timestamp: JffiTimestamp/);assert.match(types,/duration: JffiDuration/);
 console.log(JSON.stringify(result));

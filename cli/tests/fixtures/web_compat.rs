@@ -22,7 +22,7 @@ pub struct AsyncFactory {value: i32}
 #[uniffi::export]
 impl AsyncFactory {
     #[uniffi::constructor]
-    pub async fn new(value:i32)->Self {Self{value}}
+    pub async fn create(value:i32)->Self {Self{value}}
     pub fn value(&self)->i32 {self.value}
 }
 #[derive(uniffi::Object)]
