@@ -1,5 +1,12 @@
 # `jffi` Changelog
 
+## v0.4.29 — Project runners and UniFFI 0.33
+
+- Let projects define a platform runner that builds and launches the intended app. Preserve existing build hooks for projects without a runner.
+- Generate new projects with UniFFI 0.33.0, or 0.32.2 when Windows is selected to match the C# generator.
+- Update the web starter to Vite 8.3.8 and refresh cached templates when the dependency manifest changes.
+- Update serde_json and rustix in the CLI lockfile.
+
 ## v0.4.28 — Idempotent Swift concurrency bindings
 
 - Preserve the callback vtable modifier already emitted by UniFFI 0.31.2 instead of adding it twice during build or bundle.

@@ -1121,10 +1121,17 @@ mod parity_tests {
     fn custom_runner_is_platform_specific_and_distinct_from_build() {
         let path = std::env::temp_dir().join(format!("jffi-runner-{}.toml", std::process::id()));
         std::fs::write(&path, "[workspace.metadata.jffi.run]\nmacos=['bash','launch app.sh']\n[workspace.metadata.jffi.run-build]\nios=['build']").unwrap();
-        assert!(project_command("run", &path, "ios", false).unwrap().is_none());
-        let cmd = project_command("run", &path, "macos", true).unwrap().unwrap();
+        assert!(project_command("run", &path, "ios", false)
+            .unwrap()
+            .is_none());
+        let cmd = project_command("run", &path, "macos", true)
+            .unwrap()
+            .unwrap();
         assert_eq!(cmd.get_program(), "bash");
-        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["launch app.sh", "macos", "--release"]);
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            ["launch app.sh", "macos", "--release"]
+        );
         std::fs::remove_file(path).unwrap();
     }
 
@@ -1134,7 +1141,9 @@ mod parity_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Cargo.toml");
         std::fs::write(&path, "[workspace.metadata.jffi.run-build]\nandroid=['python3','check build.py','build']\nmacos=['python3','check build.py','build']").unwrap();
-        assert!(project_command("run-build", &path, "ios", false).unwrap().is_none());
+        assert!(project_command("run-build", &path, "ios", false)
+            .unwrap()
+            .is_none());
         for (platform, release) in [("macos", false), ("android", true)] {
             let cmd = project_command("run-build", &path, platform, release)
                 .unwrap()
