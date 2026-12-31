@@ -6,7 +6,8 @@ use crate::platform::Platform;
 
 // A project can wrap the build to record its inputs and outputs before launching.
 // Use an argument vector and keep ordinary builds unchanged to avoid recursion.
-fn project_run_build(
+fn project_command(
+    hook: &str,
     manifest: &std::path::Path,
     platform: &str,
     release: bool,
@@ -15,7 +16,7 @@ fn project_run_build(
         return Ok(None);
     }
     let doc: toml::Value = toml::from_str(&std::fs::read_to_string(manifest)?)?;
-    let Some(spec) = ["workspace", "metadata", "jffi", "run-build", platform]
+    let Some(spec) = ["workspace", "metadata", "jffi", hook, platform]
         .iter()
         .try_fold(&doc, |v, k| v.get(*k))
     else {
@@ -24,8 +25,8 @@ fn project_run_build(
     let args: Vec<String> = spec
         .clone()
         .try_into()
-        .context("Expected run-build argument list")?;
-    let (program, args) = args.split_first().context("Empty run-build command")?;
+        .context("Expected project command argument list")?;
+    let (program, args) = args.split_first().context("Empty project command")?;
     let mut cmd = Command::new(program);
     cmd.args(args).arg(platform);
     if release {
@@ -99,9 +100,23 @@ pub fn run_project(
             platform.as_str()
         );
     }
+    // A custom runner owns both build and launch. Never relaunch the native
+    // default target after it finishes, even if the runner fails.
+    if let Some(mut runner) = project_command(
+        "run",
+        std::path::Path::new("Cargo.toml"),
+        platform.as_str(),
+        release,
+    )? {
+        if ad_hoc {
+            runner.arg("--ad-hoc");
+        }
+        return checked_status(&mut runner, "Project runner");
+    }
     crate::commands::build::sync_configs_to_platforms(&config, &[platform.as_str()])?;
 
-    if let Some(mut build) = project_run_build(
+    if let Some(mut build) = project_command(
+        "run-build",
         std::path::Path::new("Cargo.toml"),
         platform.as_str(),
         release,
@@ -1103,14 +1118,25 @@ mod parity_tests {
     use super::*;
 
     #[test]
+    fn custom_runner_is_platform_specific_and_distinct_from_build() {
+        let path = std::env::temp_dir().join(format!("jffi-runner-{}.toml", std::process::id()));
+        std::fs::write(&path, "[workspace.metadata.jffi.run]\nmacos=['bash','launch app.sh']\n[workspace.metadata.jffi.run-build]\nios=['build']").unwrap();
+        assert!(project_command("run", &path, "ios", false).unwrap().is_none());
+        let cmd = project_command("run", &path, "macos", true).unwrap().unwrap();
+        assert_eq!(cmd.get_program(), "bash");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["launch app.sh", "macos", "--release"]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn run_build_is_opt_in_and_preserves_profile() {
         let dir = std::env::temp_dir().join(format!("jffi-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("Cargo.toml");
         std::fs::write(&path, "[workspace.metadata.jffi.run-build]\nandroid=['python3','check build.py','build']\nmacos=['python3','check build.py','build']").unwrap();
-        assert!(project_run_build(&path, "ios", false).unwrap().is_none());
+        assert!(project_command("run-build", &path, "ios", false).unwrap().is_none());
         for (platform, release) in [("macos", false), ("android", true)] {
-            let cmd = project_run_build(&path, platform, release)
+            let cmd = project_command("run-build", &path, platform, release)
                 .unwrap()
                 .unwrap();
             let mut expected = vec!["check build.py", "build", platform];
