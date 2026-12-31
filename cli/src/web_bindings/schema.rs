@@ -237,7 +237,7 @@ pub(super) fn load(root: &Path, release: bool, library: &str) -> Result<Api> {
         n: &BTreeMap<(String, String), (usize, String)>,
         t: &UniType,
     ) -> Result<usize> {
-        let value = match t {
+        let value = match wire_type(t) {
             UniType::UInt8 => json!({"kind":"u8"}),
             UniType::Int8 => json!({"kind":"i8"}),
             UniType::UInt16 => json!({"kind":"u16"}),
@@ -274,6 +274,8 @@ pub(super) fn load(root: &Path, release: bool, library: &str) -> Result<Api> {
                 key_type,
                 value_type,
             } => json!({"kind":"map","key":ty(c,n,key_type)?,"value":ty(c,n,value_type)?}),
+            #[allow(unreachable_patterns)]
+            other => bail!("Unsupported UniFFI web type {other:?}"),
         };
         Ok(c.intern(value))
     }
@@ -296,7 +298,8 @@ pub(super) fn load(root: &Path, release: bool, library: &str) -> Result<Api> {
                 false,
                 v.clone_ffi_symbol_name(),
                 v.free_ffi_symbol_name(),
-                (v.imp == ObjectImpl::CallbackTrait)
+                v.imp
+                    .has_callback_interface()
                     .then(|| version::init_callback_vtable_fn_symbol_name(&v.module_path, &v.name)),
             ),
             Metadata::CallbackInterface(v) => (

@@ -1828,7 +1828,7 @@ fn default_cs_generator_tag(required: &str) -> Result<&'static str> {
     match uniffi_release_line(required) {
         Some((0, 29)) => Ok("v0.10.0+v0.29.4"),
         Some((0, 31)) => Ok("v0.11.1+v0.31.0"),
-        Some((0, 32)) => Ok("v0.12.0+v0.32.0"),
+        Some((0, 32)) => Ok("v0.12.1+v0.32.2"),
         _ => anyhow::bail!("No default C# generator for UniFFI {}; configure JFFI_UNIFFI_BINDGEN_CS_GIT and JFFI_UNIFFI_BINDGEN_CS_TAG/BRANCH with a matching generator", required),
     }
 }
@@ -3728,6 +3728,10 @@ mod config_sync_tests {
         assert_eq!(
             super::default_cs_generator_tag("0.31.1").unwrap(),
             "v0.11.1+v0.31.0"
+        );
+        assert_eq!(
+            super::default_cs_generator_tag("0.32.2").unwrap(),
+            "v0.12.1+v0.32.2"
         );
         assert!(super::default_cs_generator_tag("0.30.0").is_err());
     }

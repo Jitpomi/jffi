@@ -13,7 +13,7 @@ fn succeeds(output: Output) {
     );
 }
 #[test]
-#[ignore = "requires wasm32 target, Node, Python, wasm-pack, matching UniFFI bindgen and wasm-bindgen-cli 0.2.129"]
+#[ignore = "requires wasm32 target, Node, Python, wasm-pack, matching UniFFI bindgen and wasm-bindgen-cli 0.2.130"]
 fn exported_types_round_trip_through_actual_wasm() {
     let root = std::env::temp_dir().join(format!("jffi-web-wasm-{}", uuid::Uuid::new_v4()));
     let project = root.join("simple");
@@ -84,7 +84,7 @@ fn exported_types_round_trip_through_actual_wasm() {
             .replace("=0.29.4", &format!("={uniffi_version}"));
         fs::write(path, text).unwrap();
     }
-    if uniffi_version.starts_with("0.31.") {
+    if !uniffi_version.starts_with("0.29.") {
         let path = project.join("core/Cargo.toml");
         let text = fs::read_to_string(&path)
             .unwrap()
@@ -126,7 +126,7 @@ pub use crate::web_types::{WebChoice, WebFailure, WebProfile, WebCounter, WebObj
     .unwrap();
     let manifest = project.join("ffi-web/Cargo.toml");
     let mut doc: toml_edit::DocumentMut = fs::read_to_string(&manifest).unwrap().parse().unwrap();
-    doc["dependencies"]["wasm-bindgen"] = toml_edit::value("=0.2.129");
+    doc["dependencies"]["wasm-bindgen"] = toml_edit::value("=0.2.130");
     let mut core_dependency = doc["dependencies"]
         .as_table_like_mut()
         .unwrap()

@@ -6,8 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// UniFFI version used in generated projects (default for iOS, macOS, Android, Linux, Web)
-/// Windows template overrides to 0.29.4 for uniffi-bindgen-cs compatibility
-const UNIFFI_VERSION: &str = "0.31.1";
+/// Windows template overrides to 0.32.2 for uniffi-bindgen-cs compatibility
+const UNIFFI_VERSION: &str = "0.33.0";
 
 /// Template manifest configuration
 #[derive(Debug, Deserialize, Default)]
@@ -522,7 +522,7 @@ mod tests {
             .map(|s| s.as_str())
             .unwrap_or(UNIFFI_VERSION);
 
-        assert_eq!(uniffi_version, "0.31.1");
+        assert_eq!(uniffi_version, "0.33.0");
     }
 
     #[test]

@@ -117,13 +117,13 @@ fn web_setup_resolves_missing_lockfile_before_selecting_bindgen() {
     let script = r#"#!/bin/sh
 set -eu
 case "${0##*/}" in
-uniffi-bindgen) echo 'uniffi-bindgen 0.31.1' ;;
+uniffi-bindgen) echo 'uniffi-bindgen 0.33.0' ;;
 rustup) echo wasm32-unknown-unknown ;;
 wasm-pack) echo 'wasm-pack 0.13.1' ;;
 wasm-bindgen) test -f Cargo.lock; echo 'wasm-bindgen 0.2.100' ;;
 cargo)
  test "$1" = generate-lockfile
- printf '[[package]]\nname = "uniffi"\nversion = "0.31.1"\n[[package]]\nname = "wasm-bindgen"\nversion = "0.2.100"\n' > Cargo.lock ;;
+ printf '[[package]]\nname = "uniffi"\nversion = "0.33.0"\n[[package]]\nname = "wasm-bindgen"\nversion = "0.2.100"\n' > Cargo.lock ;;
 esac
 "#;
     for tool in [

@@ -37,6 +37,7 @@ fn template_cache_name(manifest: &[u8]) -> String {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hash = DefaultHasher::new();
     manifest.hash(&mut hash);
+    include_bytes!("../templates/hello/manifest.toml").hash(&mut hash);
     format!(
         "jffi-{}-templates-{:x}",
         env!("CARGO_PKG_VERSION"),

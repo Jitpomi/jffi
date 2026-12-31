@@ -33,7 +33,7 @@ for n in range(1, 7):
                 assert (dest / "platforms" / platform).is_dir()
             core = tomllib.loads((dest / "core/Cargo.toml").read_text())
             version = core["dependencies"]["uniffi"]["version"]
-            assert ("0.29.4" in version) == ("windows" in combo), (combo, version)
+            assert version == ("=0.32.2" if "windows" in combo else "=0.33.0"), (combo, version)
         except Exception as e:
             error = repr(e)
         rows.append(dict(platforms=combo, passed=not error, error=error))

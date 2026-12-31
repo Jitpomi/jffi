@@ -3,10 +3,38 @@ use super::*;
 mod v029 {
     use uniffi_meta as version;
     const MODERN: bool = false;
+    fn wire_type(t: &version::Type) -> &version::Type {
+        t
+    }
     include!("schema.rs");
 }
 mod v031 {
     use uniffi_meta_031 as version;
+    const MODERN: bool = true;
+    fn wire_type(t: &version::Type) -> &version::Type {
+        t
+    }
+    include!("schema.rs");
+}
+mod v032 {
+    use uniffi_meta_032 as version;
+    fn wire_type(mut t: &version::Type) -> &version::Type {
+        while let version::Type::Box { inner_type } = t {
+            t = inner_type;
+        }
+        t
+    }
+    const MODERN: bool = true;
+    include!("schema.rs");
+}
+mod v033 {
+    use uniffi_meta_033 as version;
+    fn wire_type(mut t: &version::Type) -> &version::Type {
+        while let version::Type::Box { inner_type } = t {
+            t = inner_type;
+        }
+        t
+    }
     const MODERN: bool = true;
     include!("schema.rs");
 }
@@ -38,8 +66,10 @@ pub(super) fn load(root: &Path, release: bool, library: &str) -> Result<Api> {
     let mut api = match versions.as_slice() {
         [version] if version.starts_with("0.29.") => v029::load(root, release, library),
         [version] if version.starts_with("0.31.") => v031::load(root, release, library),
+        [version] if version.starts_with("0.32.") => v032::load(root, release, library),
+        [version] if version.starts_with("0.33.") => v033::load(root, release, library),
         _ => bail!(
-            "Web metadata currently supports a single UniFFI 0.29.x or 0.31.x version; resolved {}",
+            "Web metadata currently supports a single UniFFI 0.29.x, 0.31.x, 0.32.x or 0.33.x version; resolved {}",
             versions.join(", ")
         ),
     }?;

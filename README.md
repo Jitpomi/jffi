@@ -62,6 +62,8 @@ jffi build --platform ios --no-setup
 jffi build --platform ios --offline
 ```
 
+New projects use UniFFI 0.33.0. Projects that include Windows use 0.32.2 across all selected targets to match the C# generator v0.12.1+v0.32.2. Existing project pins are preserved.
+
 JFFI automatically reconciles `uniffi-bindgen` to the exact UniFFI version resolved by the project's `Cargo.lock`, then resumes `build`, `run`, `debug`, or `dev`. Use `--no-setup`, `--offline`, or `JFFI_NO_SETUP=1` when tool installation must remain explicit. Windows also checks the UniFFI release line reported by `uniffi-bindgen-cs` and replaces incompatible generators before building. Custom C# generator forks must report their UniFFI version in `--version` output (for example, `0.11.1+v0.31.0`); configure their source with `JFFI_UNIFFI_BINDGEN_CS_GIT` and `JFFI_UNIFFI_BINDGEN_CS_TAG` or `JFFI_UNIFFI_BINDGEN_CS_BRANCH`. Web setup resolves a missing `Cargo.lock`, including after `new --no-build`, while honoring offline mode.
 
 ### Bundle Your App for Distribution
@@ -676,7 +678,7 @@ camelCase JavaScript exports with generated TypeScript signatures, using the
 same type and error conversions as object methods. A Core object is optional.
 
 The exported contract is read from the compiled WASM library's UniFFI metadata
-(0.29.x and 0.31.x), after Rust resolves macros, includes, features, build scripts,
+(0.29.x, 0.31.x, 0.32.x and 0.33.x), after Rust resolves macros, includes, features, build scripts,
 and conditional compilation. The generated adapter calls UniFFI's exported C ABI
 symbols and uses the UniFFI wire format, object ownership rules, callback tables,
 and future protocol. It does not import the original Rust types or call Rust
@@ -705,18 +707,18 @@ supported mode and tests both local and Send future modes with 0.29.4.
 The compatibility suite compiles real WASM, generates and loads native UniFFI
 Python bindings, compares normalized results across both runtimes, type-checks
 valid/invalid TypeScript calls, tests native Rust behavior, and checks removal of
-exports after feature/profile/source changes. CI runs it for 0.29.4 and 0.31.1:
+exports after feature/profile/source changes. CI runs it for 0.29.4, 0.31.1, 0.32.2 and 0.33.0:
 
 ```bash
 JFFI_TYPESCRIPT_TSC=/path/to/typescript/lib/tsc.js \
   cargo test -p jffi --test web_bindings_wasm -- --ignored --nocapture
 # To exercise the current metadata format, put matching uniffi-bindgen on PATH:
-JFFI_COMPAT_UNIFFI_VERSION=0.31.1 JFFI_TYPESCRIPT_TSC=/path/to/typescript/lib/tsc.js \
+JFFI_COMPAT_UNIFFI_VERSION=0.33.0 JFFI_TYPESCRIPT_TSC=/path/to/typescript/lib/tsc.js \
   cargo test -p jffi --test web_bindings_wasm -- --ignored --nocapture
 ```
 
 It requires Node, Python, the wasm32 Rust target, wasm-pack, matching
-uniffi-bindgen, and wasm-bindgen-cli 0.2.129. TypeScript checks run when
+uniffi-bindgen, and wasm-bindgen-cli 0.2.130. TypeScript checks run when
 `JFFI_TYPESCRIPT_TSC` is supplied; CI always supplies it. An optional absolute
 `JFFI_WASM_TEST_TARGET_DIR` reuses a build cache. Regular unit tests do not install
 or invoke these tools. The suite defines tested compatibility coverage rather
